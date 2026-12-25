@@ -18,7 +18,9 @@ RUN apk update && \
             nginx openssl gettext py3-pip && \
         python3 -m venv .py3 && \
         . .py3/bin/activate && \
-        pip3 install -i https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple -r requirements.txt && \
+        env -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY \
+            -u http_proxy -u https_proxy -u all_proxy \
+            pip3 install -i https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple -r requirements.txt && \
         mkdir -pv /var/log/car-web/ \
             /opt/apk/ \
             ${PROJECT_ROOT}/statics/ \
