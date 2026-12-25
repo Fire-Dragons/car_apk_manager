@@ -28,14 +28,18 @@ This is a toolkit that integrates Local DNS and web download services, providing
 ```sh
 # 在本项目根目录执行，构建带芒果 TV 通道的本地镜像
 $ docker build --no-cache -t car_apk_manager:local --build-arg DJANGO_ENV=product .
+```
 
-# !!!使用前说明：
-# 1. export ENTRY_IP="x.x.x.x" 替换为自己云服务器的公网IP；
-#    如果本地部署，则需要填写笔记本电脑的局域网IP。
-# 2. `-v` apk存放在云存储(类似阿里云OSS)可以忽略此配置；
-#    如果apk包使用本地存储时需要将本地目录挂在到docker容器，
-#    点击"Find Local APP"按钮，可以一键导入本地所有app。
+> 使用前说明：
+> 1. `ENTRY_IP` 填车机实际能访问到的主机 IP（云服务器填公网 IP，本地部署填电脑局域网 IP，不要填 `127.0.0.1`），且必须是主机网卡上真实存在的地址。
+> 2. `-v` 仅在 APK 使用本地存储时需要；点击 "Find Local APP" 按钮可一键导入挂载目录内的 APK。
+> 3. 服务端需开放 `tcp/80,443` 与 `udp/53`。
 
+按运行平台选择启动方式：
+
+**Linux 主机（云服务器或 Linux 笔记本）**：容器直接共享宿主机网络栈，无需任何 Docker Desktop 开关。
+
+```sh
 $ export ENTRY_IP="10.10.100.100"
 $ docker run -d -it --name car_apk_manager \
     --log-opt "max-size=100m" \
@@ -45,7 +49,30 @@ $ docker run -d -it --name car_apk_manager \
     -v /path/to/apk:/opt/apk \
     --restart always \
     car_apk_manager:local
+```
 
+也可不用 host 网络，改用 `-p 80:80 -p 443:443 -p 53:53/udp`；Linux 上默认绑定 `0.0.0.0`，对车机同样可达。
+
+**macOS / Windows（Docker Desktop）**：容器运行在 Linux 虚拟机内，`-p` 默认只暴露给 `localhost`，必须按 `$ENTRY_IP` 绑定到具体网卡 IP：
+
+- **macOS**：Docker Desktop 4.97 及以上默认只允许特权端口（1–1024）通过回环地址访问；需先在 **Settings → Advanced** 勾选 **Allow privileged port forwarding to external machines**（仅限 Mac，无需密码），否则 `80/443/53` 绑定到非 loopback 地址会报 `Cannot bind privileged port`。4.88 及更早版本对应安装时的 privileged port mapping 选项。
+- **Windows**：无此限制，`-p` 默认监听所有网卡；只需在 Windows 防火墙放行 `com.docker.backend.exe` 的入站 `tcp/80,443` 与 `udp/53`。
+
+```sh
+$ export ENTRY_IP="192.168.1.100"   # 本机局域网 IP，车机需能访问
+$ docker run -d -it --name car_apk_manager \
+    --log-opt "max-size=100m" \
+    -p $ENTRY_IP:80:80 -p $ENTRY_IP:443:443 -p $ENTRY_IP:53:53/udp \
+    -e ENTRY_IP=$ENTRY_IP \
+    -e DJANGO_ENV=product \
+    -v /path/to/apk:/opt/apk \
+    --restart always \
+    car_apk_manager:local
+```
+
+> 仅在本机调试时，Docker Desktop 可用 `-p 80:80 -p 443:443 -p 53:53/udp`，此时只有 `127.0.0.1` 可达，车机无法连接。
+
+```sh
 # 命令行创建后台管理员
 $ docker exec -it car_apk_manager \
     sh -c ". /opt/car_apk_manager/.py3/bin/activate;python manage.py createsuperuser"
@@ -59,15 +86,16 @@ $ docker exec -it car_apk_manager \
 
   ```sh
   # 验证通过再进行下一步
-  $ dig dzsms.gwm.com.cn @10.10.100.100 +short
+  $ dig dzsms.gwm.com.cn @$ENTRY_IP +short
 
-  10.10.100.100
+  输出ENTRY_IP值
   ```
 
   2. 验证API接口是否可访问。浏览器或者`curl`命令行访问车机的API版本更新接口是否能正常获取数据，出现以下类似请求结果说明设置正确：
 
   ```sh
-  $ curl -k --resolve dzsms.gwm.com.cn:443:10.10.100.100 \
+  # 若本机设置了 HTTP(S)_PROXY，需加 --noproxy '*'，否则 --resolve 会被代理绕过
+  $ curl -k --noproxy '*' --resolve dzsms.gwm.com.cn:443:$ENTRY_IP \
       https://dzsms.gwm.com.cn/apiv2/car_apk_update
 
   {
@@ -145,14 +173,7 @@ $ docker build --no-cache -t car_apk_manager:local --build-arg DJANGO_ENV=produc
 ```sh
 $ docker build --no-cache -t car_apk_manager:local --build-arg DJANGO_ENV=product .
 $ docker rm -f car_apk_manager
-$ docker run -d -it --name car_apk_manager \
-    --log-opt "max-size=100m" \
-    --network host \
-    -e ENTRY_IP=10.10.100.100 \
-    -e DJANGO_ENV=product \
-    -v /path/to/apk:/opt/apk \
-    --restart always \
-    car_apk_manager:local
+# 然后按 Step1 中对应平台（Linux / macOS / Windows）的 docker run 命令重新启动容器
 ```
 
 ## FAQ
