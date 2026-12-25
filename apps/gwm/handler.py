@@ -39,12 +39,13 @@ def collect_apk_files():
         file_size = human_file_size(file_size_raw)
         file_md5 = calculate_md5(file_path)
         name = str(file_path).split('/')[-1]
+        rel_path = file_path.relative_to(directory_path).as_posix()
         print(name)
         id = str(uuid.uuid4())
         apk_list.append({
             'id': id,
             'name': name,
-            'url': web_base_url + '/' + name,
+            'url': web_base_url + '/' + rel_path,
             'md5': file_md5,
             'size': file_size
         })

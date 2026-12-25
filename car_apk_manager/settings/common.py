@@ -107,7 +107,6 @@ STATICFILES_DIRS = [
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # Global
-# APK_DL_DIR = "/opt/apk"
-APK_DL_DIR = "./tmp"
+APK_DL_DIR = os.environ.get("APK_DL_DIR", "/opt/apk")
 PAGINATE_BY = 16
 VERSION = "OpenCarGroup/v1.0.1"
