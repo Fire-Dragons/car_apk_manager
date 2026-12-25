@@ -21,9 +21,14 @@ This is a toolkit that integrates Local DNS and web download services, providing
 
 > 使用此方案可能有一定的技术要求：1). 会使用[docker](https://www.runoob.com/docker/docker-tutorial.html)。2). 有一台可以安装docker容器的闲置笔记本或者临时购买一台云主机(操作系统最好是Linux)
 
-### Step1：部署服务端
+### Step1：本地构建镜像并部署服务端
+
+> 本目录已内置芒果 TV 通道（DNS 劫持、接口响应与证书 SAN），必须先用当前源码本地构建镜像再运行；直接拉取 `carfactory/car_apk_manager` 原始镜像不含这些改动，芒果 TV 升级不会生效。
 
 ```sh
+# 在本项目根目录执行，构建带芒果 TV 通道的本地镜像
+$ docker build --no-cache -t car_apk_manager:local --build-arg DJANGO_ENV=product .
+
 # !!!使用前说明：
 # 1. export ENTRY_IP="x.x.x.x" 替换为自己云服务器的公网IP；
 #    如果本地部署，则需要填写笔记本电脑的局域网IP。
@@ -39,7 +44,7 @@ $ docker run -d -it --name car_apk_manager \
     -e DJANGO_ENV=product \
     -v /path/to/apk:/opt/apk \
     --restart always \
-    carfactory/car_apk_manager
+    car_apk_manager:local
 
 # 命令行创建后台管理员
 $ docker exec -it car_apk_manager \
@@ -91,6 +96,38 @@ $ docker exec -it car_apk_manager \
   3. 车机暂时关闭移动数据流量，连接手机热点，然后点击中控屏桌面的"智慧手册App"，此时会有弹窗提醒，核实确认是自己需要安装的APP，点击"升级"即可安装；
   4. 安装完成，手关闭热点，笔记本电脑DNS、ipv6改回原有设置；
 
+### Step4：芒果 TV 模式
+
+在原有「智能手册」通道基础上，已内置芒果 TV 车机版（`com.mgtv.auto`）的更新响应，协议字段与模板还原自「热投 / TetherBridge 2.69」APK。两条通道使用不同域名与路径，互不冲突、无需切换模式，共用同一把 `locked` APK 锁：锁定一个 APK 后，车机打开「智能手册」或「芒果 TV」均可触发升级弹窗；部署命令与 Step1 完全一致，无需额外环境变量。
+
+可选的内容覆盖变量：
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `MANGO_DESC` |  APK 的 describe + comment | 覆盖 `data.desc` 升级内容描述 |
+| `MANGO_VER` | `7.4.903.582.3.CHANGCHENG_AUTO_APK.0.0_Release` | 覆盖 `data.ver` |
+| `MANGO_MSG` | `成功` | 覆盖 `msg` |
+
+验证 DNS 与三个芒果接口（路径大小写不敏感，可带或不带 `/mgtv` 前缀）：
+
+```sh
+$ dig ottupdate.api.mgtv.com @10.10.100.100 +short
+10.10.100.100
+
+$ curl -k --resolve ottupdate.api.mgtv.com:443:10.10.100.100 \
+    https://ottupdate.api.mgtv.com/mgtv/appUpdate
+$ curl -k --resolve ottupdate.api.mgtv.com:443:10.10.100.100 \
+    https://ottupdate.api.mgtv.com/mgtv/pluginUpdate
+$ curl -k --resolve ottupdate.api.mgtv.com:443:10.10.100.100 \
+    https://ottupdate.api.mgtv.com/mgtv/patchUpdate
+```
+
+- `/mgtv/appUpdate`：返回 `errno`、`msg`、`serverTime`、`seqid` 及 `data{state,url,url_backup,type,desc,ver,operators,update_time,multicast_pid,multicast_url,upgrade_passage,apkmd5,up_silent,sizeKb}`，其中 `{{URL}}`、`{{MD5}}`、`{{SIZE_KB}}`、`{{NOW}}`、`{{RAND}}`、`{{TIME}}` 按锁定 APK 自动填充。
+- `/mgtv/pluginUpdate`：返回 `code:0` 与 `data{state,version,url,md5,sizeKb}`。
+- `/mgtv/patchUpdate`：返回 `data{patch:{},state:"1"}` 空补丁，避免芒果升级流程中断；无锁定 APK 时所有升级接口均返回该空响应。
+
+车机侧：锁定芒果 TV 车机版官方 APK 后，关闭车机移动数据、连接指向本服务的热点，打开车机「芒果 TV」触发升级弹窗即可。DNS 常驻劫持 `ottupdate.api.mgtv.com`、`*.mgtv.com`、`*.nunaios.com`，升级期间其他芒果请求由本机返回 404，装完 APK 后关闭热点或改回 DNS 即恢复正常访问。
+
 ## How to Build
 
 **Pre-requisites**
@@ -100,8 +137,22 @@ In order to run the build environment, you will need to have the following tools
 * Docker - https://docs.docker.com/engine/install/
 
 ```sh
-$ docker build --no-cache -t car_apk_manager \
-    --build-arg DJANGO_ENV=product .
+$ docker build --no-cache -t car_apk_manager:local --build-arg DJANGO_ENV=product .
+```
+
+修改源码后重新构建并替换容器：
+
+```sh
+$ docker build --no-cache -t car_apk_manager:local --build-arg DJANGO_ENV=product .
+$ docker rm -f car_apk_manager
+$ docker run -d -it --name car_apk_manager \
+    --log-opt "max-size=100m" \
+    --network host \
+    -e ENTRY_IP=10.10.100.100 \
+    -e DJANGO_ENV=product \
+    -v /path/to/apk:/opt/apk \
+    --restart always \
+    car_apk_manager:local
 ```
 
 ## FAQ

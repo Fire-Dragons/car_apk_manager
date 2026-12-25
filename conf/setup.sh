@@ -1,2 +1,2 @@
 #!/bin/sh
-envsubst < ${PROJECT_ROOT}/conf/dnsmasq.conf.tpl > /etc/dnsmasq.conf
+envsubst < ${PROJECT_ROOT}/conf/dnsmasq.conf.tpl > ${DNSMASQ_CONF:-/etc/dnsmasq.conf}

@@ -10,7 +10,10 @@ logger = logging.getLogger(__name__)
 
 """
 Haval H6/Dagou / Tank300:
-endpoint: /apiv2/car_apk_update
+endpoint: /apiv2/car_apk_update          (smart manual / GWM update channel)
+endpoint: /mgtv/appUpdate                (MangoTV car-head-unit app update)
+endpoint: /mgtv/pluginUpdate             (MangoTV plugin update)
+endpoint: /mgtv/patchUpdate              (MangoTV empty patch response)
 
 """
 

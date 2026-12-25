@@ -8,6 +8,7 @@ from django.contrib.auth.decorators import login_required, user_passes_test
 from django.core.paginator import EmptyPage, PageNotAnInteger, Paginator
 from .models import Apk
 from .handler import insert_or_update_apk, collect_apk_files
+from .mango import classify_mango_request, mango_response_body
 import logging
 import json
 import os
@@ -131,3 +132,17 @@ def h6_apk_update(request):
         )
         json_data = json.loads(h6_callback)
     return JsonResponse(status=200, data=json_data)
+
+
+def mango_apk_update(request, endpoint=None):
+    """Serve the MangoTV car-head-unit update endpoints from the locked APK."""
+    kind = classify_mango_request(request.path)
+    if kind is None:
+        return JsonResponse(
+            status=404,
+            data={"errno": "404", "msg": "Not Found"},
+            json_dumps_params={'ensure_ascii': False}
+        )
+    locked_apk = Apk.objects.filter(locked=True, status="public").first()
+    json_data = mango_response_body(kind, locked_apk)
+    return JsonResponse(status=200, data=json_data, json_dumps_params={'ensure_ascii': False})

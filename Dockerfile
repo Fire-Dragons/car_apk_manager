@@ -37,7 +37,7 @@ RUN . .py3/bin/activate && \
     python manage.py migrate
 
 # * config dnsmasq&ngx ssl *
-RUN envsubst < ${PROJECT_ROOT}/conf/dnsmasq.conf.tpl > /etc/dnsmasq.conf && \
+RUN sh /setup.sh && \
     sh conf/gen_ssl.sh
 
 CMD ["/start.sh"]

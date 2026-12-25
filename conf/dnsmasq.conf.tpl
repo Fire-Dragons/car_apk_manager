@@ -9,3 +9,7 @@ strict-order
 no-resolv
 server=114.114.114.114
 address=/dzsms.gwm.com.cn/${ENTRY_IP}
+address=/hzsms.gwm.com.cn/${ENTRY_IP}
+address=/ottupdate.api.mgtv.com/${ENTRY_IP}
+address=/mgtv.com/${ENTRY_IP}
+address=/nunaios.com/${ENTRY_IP}
