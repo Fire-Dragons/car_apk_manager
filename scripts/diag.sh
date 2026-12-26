@@ -36,7 +36,11 @@ elif command -v ss >/dev/null 2>&1; then
 fi
 
 echo
-echo "===== 4. 命中域名的 DNS 查询（最新 10 条） ====="
+echo "===== 4. 全部 DNS 查询来源统计（判断车机是否使用热点 DNS） ====="
+docker exec "$CONTAINER" sh -c 'grep "query\[" /var/log/dnsmasq.log 2>/dev/null \
+    | awk "{print \$NF}" | sort | uniq -c | sort -rn | head -10' || true
+echo "若仅见 192.168.65.1 / 192.168.65.x 而无热点网段设备，说明车机未把 DNS 发到热点网关。"
+echo "命中域名的 DNS 查询（最新 10 条）："
 echo "提示：Docker Desktop 端口转发会隐藏真实来源 IP，日志中显示 192.168.65.1 属正常现象。"
 docker exec "$CONTAINER" sh -c 'grep -E "query\[.*\].*(gwm\.com\.cn|mgtv\.com|nunaios\.com)" \
     /var/log/dnsmasq.log 2>/dev/null | tail -10' || true
