@@ -14,5 +14,6 @@ urlpatterns = [
     re_path(r'h6/search$', gwm_views.search_apk, name='search_apk'),
     re_path(r'h6/add$', gwm_views.add_apk, name='add_apk'),
     re_path(r'h6/find$', gwm_views.find_apks, name='find_apks'),
-    re_path(r'h6/current_ota/set$', gwm_views.set_current_ota, name='set_current_ota')
+    re_path(r'h6/current_ota/set$', gwm_views.set_current_ota, name='set_current_ota'),
+    re_path(r'h6/hits$', gwm_views.hits_status, name='hits_status')
 ]

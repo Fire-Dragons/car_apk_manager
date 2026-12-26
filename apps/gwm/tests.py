@@ -1,6 +1,12 @@
 # -*- coding: utf-8 -*-
+import os
+import shutil
+import tempfile
+from unittest import mock
+
 from django.test import TestCase
 from django.urls import reverse
+from . import hitlog
 from .models import Apk
 from .mango import (
     DEFAULT_MANGO_DESC,
@@ -106,3 +112,74 @@ class MangoProtocolTests(TestCase):
         gwm_resp = self.client.get(reverse("gwm_h6_apk_update"))
         self.assertEqual(gwm_resp.status_code, 200)
         self.assertEqual(gwm_resp.json()["code"], 200)
+
+
+class HijackVisibilityTests(TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.hit_log = os.path.join(self.tmp, "hits.jsonl")
+        self.dns_log = os.path.join(self.tmp, "dnsmasq.log")
+        self.nginx_log = os.path.join(self.tmp, "hijack.log")
+        self.patches = [
+            mock.patch.object(hitlog, "HIT_LOG", self.hit_log),
+            mock.patch.object(hitlog, "DNS_LOG", self.dns_log),
+            mock.patch.object(hitlog, "NGINX_HIJACK_LOG", self.nginx_log),
+        ]
+        for p in self.patches:
+            p.start()
+        self.apk = Apk.objects.create(
+            name="mgtv_auto.apk",
+            version="7.3.501",
+            file_url="http://127.0.0.1:80/dl/mgtv_auto.apk",
+            locked=True,
+            status="public",
+        )
+
+    def tearDown(self):
+        for p in reversed(self.patches):
+            p.stop()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_read_dns_and_nginx_logs(self):
+        with open(self.dns_log, "w", encoding="utf-8") as f:
+            f.write("Dec 26 14:00:00 dnsmasq[12]: query[A] dzsms.gwm.com.cn from 192.168.2.5\n")
+            f.write("Dec 26 14:00:00 dnsmasq[12]: query[A] baidu.com from 192.168.2.5\n")
+            f.write("Dec 26 14:00:01 dnsmasq[12]: query[A] ottupdate.api.mgtv.com from 192.168.2.5\n")
+        with open(self.nginx_log, "w", encoding="utf-8") as f:
+            f.write("2026-12-26T14:00:02+08:00|192.168.2.5|ottupdate.api.mgtv.com|"
+                    "GET /mgtv/appUpdate HTTP/1.1|200|123|MangoTV\n")
+            f.write("2026-12-26T14:00:03+08:00|192.168.2.5|other.example.com|"
+                    "GET / HTTP/1.1|200|10|curl\n")
+        dns = hitlog.read_dns_hits()
+        self.assertEqual(len(dns), 2)
+        self.assertEqual(dns[0]["domain"], "ottupdate.api.mgtv.com")
+        self.assertEqual(dns[0]["remote_addr"], "192.168.2.5")
+        self.assertEqual(dns[1]["domain"], "dzsms.gwm.com.cn")
+        nginx = hitlog.read_nginx_hits()
+        self.assertEqual(len(nginx), 1)
+        self.assertEqual(nginx[0]["host"], "ottupdate.api.mgtv.com")
+        self.assertEqual(nginx[0]["status"], "200")
+
+    def test_status_state_progression(self):
+        self.assertEqual(hitlog.collect_status()["state"], "waiting")
+        with open(self.dns_log, "w", encoding="utf-8") as f:
+            f.write("Dec 26 14:00:00 dnsmasq[12]: query[A] dzsms.gwm.com.cn from 192.168.2.5\n")
+        self.assertEqual(hitlog.collect_status()["state"], "dns_hit")
+        with open(self.nginx_log, "w", encoding="utf-8") as f:
+            f.write("2026-12-26T14:00:02+08:00|192.168.2.5|dzsms.gwm.com.cn|"
+                    "POST /apiv2/car_apk_update HTTP/1.1|200|200|ok\n")
+        self.assertEqual(hitlog.collect_status()["state"], "api_hit")
+        self.client.get(reverse("gwm_h6_apk_update"))
+        status = hitlog.collect_status()
+        self.assertEqual(status["state"], "pushed")
+        self.assertEqual(status["counts"]["pushed"], 1)
+        self.assertEqual(status["api_hits"][0]["apk"], "mgtv_auto.apk")
+
+    def test_hits_status_view(self):
+        self.client.get("/mgtv/appUpdate", HTTP_X_FORWARDED_FOR="192.168.2.9")
+        resp = self.client.get(reverse("apps.gwm:hits_status"))
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertEqual(data["state"], "pushed")
+        self.assertEqual(data["api_hits"][0]["remote_addr"], "192.168.2.9")
+        self.assertEqual(data["api_hits"][0]["channel"], "mango_app_update")

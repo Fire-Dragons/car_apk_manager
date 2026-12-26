@@ -22,6 +22,38 @@
 <div class="dns-show text-center my-4 pt-3">
   <h2 style="color: #999999;border: 1px solid #d8d8d8;display: inline-block;padding: 12px;border-radius: 4px;"><span>{{ current_dns }}</span></h2>
 </div>
+<div class="container mb-4" id="hijack-panel">
+  <div class="card">
+    <div class="card-header d-flex justify-content-between align-items-center">
+      <span>劫持命中监控</span>
+      <span id="hijack-state" class="badge text-bg-secondary">等待车机命中</span>
+    </div>
+    <div class="card-body">
+      <div class="row text-center small mb-3" id="hijack-counts">
+        <div class="col">DNS 查询: <strong id="cnt-dns">0</strong></div>
+        <div class="col">接口命中: <strong id="cnt-nginx">0</strong></div>
+        <div class="col">更新响应: <strong id="cnt-api">0</strong></div>
+        <div class="col">已下发 APK: <strong id="cnt-pushed">0</strong></div>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-sm mb-0">
+          <thead>
+            <tr>
+              <th scope="col">时间</th>
+              <th scope="col">层级</th>
+              <th scope="col">来源 IP</th>
+              <th scope="col">域名 / 路径</th>
+              <th scope="col">结果</th>
+            </tr>
+          </thead>
+          <tbody id="hijack-records">
+            <tr><td colspan="5" class="text-muted text-center">尚无命中记录，车机连接热点并打开「智能手册」或「芒果 TV」后自动刷新</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
 <div class="apk-list">
   <div class="action-task-list mb-2 mx-2">
     <form class="row g-3" id="APPForm" onsubmit="return false">
@@ -227,6 +259,54 @@
         handleError(jqXHR, textStatus, errorThrown);
       }
     });
+  });
+
+  // hijack hit monitor
+  const HIJACK_STATE = {
+    pushed: ['已下发 APK', 'text-bg-success'],
+    api_hit: ['已捕获接口请求', 'text-bg-primary'],
+    dns_hit: ['已捕获 DNS 查询', 'text-bg-info'],
+    waiting: ['等待车机命中', 'text-bg-secondary']
+  };
+  function escapeHtml(value) {
+    return $('<div>').text(value == null ? '' : String(value)).html();
+  }
+  function refreshHijackStatus() {
+    $.getJSON('{% url "apps.gwm:hits_status" %}', function(resp) {
+      const badge = HIJACK_STATE[resp.state] || HIJACK_STATE.waiting;
+      $('#hijack-state').attr('class', 'badge ' + badge[1]).text(badge[0]);
+      const counts = resp.counts || {};
+      $('#cnt-dns').text(counts.dns || 0);
+      $('#cnt-nginx').text(counts.nginx || 0);
+      $('#cnt-api').text(counts.api || 0);
+      $('#cnt-pushed').text(counts.pushed || 0);
+
+      const rows = [];
+      (resp.dns_hits || []).forEach(function(h) {
+        rows.push([h.time, 'DNS', h.remote_addr, h.domain, '解析到本机']);
+      });
+      (resp.nginx_hits || []).forEach(function(h) {
+        rows.push([h.time, 'Nginx', h.remote_addr, h.host + ' ' + h.request, 'HTTP ' + h.status]);
+      });
+      (resp.api_hits || []).forEach(function(h) {
+        rows.push([h.time, 'APK', h.remote_addr, h.channel + ' ' + h.path,
+          h.result === 'hit' ? '下发 ' + (h.apk || '') : '未锁定 APK']);
+      });
+      const tbody = $('#hijack-records');
+      if (!rows.length) {
+        tbody.html('<tr><td colspan="5" class="text-muted text-center">尚无命中记录，车机连接热点并打开「智能手册」或「芒果 TV」后自动刷新</td></tr>');
+        return;
+      }
+      tbody.html(rows.slice(0, 10).map(function(r) {
+        return '<tr><td>' + escapeHtml(r[0]) + '</td><td>' + escapeHtml(r[1]) +
+          '</td><td>' + escapeHtml(r[2]) + '</td><td>' + escapeHtml(r[3]) +
+          '</td><td>' + escapeHtml(r[4]) + '</td></tr>';
+      }).join(''));
+    });
+  }
+  $(document).ready(function () {
+    refreshHijackStatus();
+    setInterval(refreshHijackStatus, 3000);
   });
 </script>
 {% endblock %}

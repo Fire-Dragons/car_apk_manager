@@ -120,7 +120,7 @@ $ docker exec -it car_apk_manager \
 ### Step3：配置车机联网相关的操作步骤(待完善)
 
   1. 安装`工程模式.apk`前需要确认主机厂商：华阳、安波福；
-  2. 手机启用热点并将DNS设置为`$ENTRY_IP`；笔记本无线建议关闭ipv6服务；
+  2. 手机启用热点并将DNS设置为`$ENTRY_IP`（车机无法修改 WiFi DNS 时改用 Step5 的电脑热点模式）；笔记本无线建议关闭ipv6服务；
   3. 车机暂时关闭移动数据流量，连接手机热点，然后点击中控屏桌面的"智慧手册App"，此时会有弹窗提醒，核实确认是自己需要安装的APP，点击"升级"即可安装；
   4. 安装完成，手关闭热点，笔记本电脑DNS、ipv6改回原有设置；
 
@@ -139,14 +139,14 @@ $ docker exec -it car_apk_manager \
 验证 DNS 与三个芒果接口（路径大小写不敏感，可带或不带 `/mgtv` 前缀）：
 
 ```sh
-$ dig ottupdate.api.mgtv.com @10.10.100.100 +short
-10.10.100.100
+$ dig ottupdate.api.mgtv.com @$ENTRY_IP +short
+  输出ENTRY_IP值
 
-$ curl -k --resolve ottupdate.api.mgtv.com:443:10.10.100.100 \
+$ curl -k --resolve ottupdate.api.mgtv.com:443:$ENTRY_IP \
     https://ottupdate.api.mgtv.com/mgtv/appUpdate
-$ curl -k --resolve ottupdate.api.mgtv.com:443:10.10.100.100 \
+$ curl -k --resolve ottupdate.api.mgtv.com:443:$ENTRY_IP \
     https://ottupdate.api.mgtv.com/mgtv/pluginUpdate
-$ curl -k --resolve ottupdate.api.mgtv.com:443:10.10.100.100 \
+$ curl -k --resolve ottupdate.api.mgtv.com:443:$ENTRY_IP \
     https://ottupdate.api.mgtv.com/mgtv/patchUpdate
 ```
 
@@ -155,6 +155,86 @@ $ curl -k --resolve ottupdate.api.mgtv.com:443:10.10.100.100 \
 - `/mgtv/patchUpdate`：返回 `data{patch:{},state:"1"}` 空补丁，避免芒果升级流程中断；无锁定 APK 时所有升级接口均返回该空响应。
 
 车机侧：锁定芒果 TV 车机版官方 APK 后，关闭车机移动数据、连接指向本服务的热点，打开车机「芒果 TV」触发升级弹窗即可。DNS 常驻劫持 `ottupdate.api.mgtv.com`、`*.mgtv.com`、`*.nunaios.com`，升级期间其他芒果请求由本机返回 404，装完 APK 后关闭热点或改回 DNS 即恢复正常访问。
+
+### Step5：无局域网 / 车机不能改 WiFi DNS：电脑开热点模式
+
+**可以劫持，且不需要在车机上改任何 WiFi 设置。** macOS「互联网共享」开启时，内建 DHCP 服务（`bootpd`）会把 `dhcp_domain_name_server` 与 `dhcp_router` 都下发为热点网关 `192.168.2.1`，车机连上热点后 DNS 查询自动发往该地址。只要电脑在该地址应答劫持域名，并在同一地址提供更新接口即可。
+
+需要绕开两个系统限制：
+
+| 限制 | 原因 | 处理方式 |
+|---|---|---|
+| `mDNSResponder` 占用 `udp/53` | 开启互联网共享后系统解析器绑定所有接口的 53 端口 | 容器 DNS 映射到宿主高端口 `5353`，用 `pf` 把 `bridge100` 上的 `udp/53` 重定向过去 |
+| Docker Desktop 特权端口转发 | `80/443/53` 属于特权端口，macOS 上默认只暴露给 `localhost` | 容器 Web 映射到宿主高端口 `8080/8443`，用 `pf` 重定向 `bridge100` 上的 `tcp/80,443` |
+
+操作步骤（macOS，需管理员权限执行 `pfctl`）：
+
+1. 打开「系统设置 → 通用 → 共享 → 互联网共享」，「共享以下来源的连接」选电脑实际的上网接口（有线网口或 USB 蜂窝），「用以下端口共享给电脑」选 Wi-Fi，设置热点名称后开启。确认网关地址：
+
+```sh
+$ ifconfig bridge100 | grep 'inet '
+    inet 192.168.2.1 netmask 0xffffff00 broadcast 192.168.2.255
+```
+
+2. 用热点网关作为 `ENTRY_IP`，容器以高端口映射启动（此时不需要开启 Docker Desktop 的「Allow privileged port forwarding to external machines」）：
+
+```sh
+$ export ENTRY_IP="192.168.2.1"
+$ docker rm -f car_apk_manager
+$ docker run -d -it --name car_apk_manager \
+    --log-opt "max-size=100m" \
+    -p 127.0.0.1:8080:80 -p 127.0.0.1:8443:443 -p 127.0.0.1:5353:53/udp \
+    -e ENTRY_IP=$ENTRY_IP \
+    -e DJANGO_ENV=product \
+    -v /path/to/apk:/opt/apk \
+    --restart always \
+    car_apk_manager:local
+```
+
+3. 追加 `pf` 重定向规则并加载（先备份 `/etc/pf.conf`；如网关不是 `192.168.2.1`，同步替换网段与接口名）：
+
+```sh
+$ sudo cp /etc/pf.conf /etc/pf.conf.bak
+$ sudo tee -a /etc/pf.conf <<'EOF'
+rdr pass on bridge100 inet proto udp from 192.168.2.0/24 to any port 53 -> 127.0.0.1 port 5353
+rdr pass on bridge100 inet proto tcp from 192.168.2.0/24 to any port 80 -> 127.0.0.1 port 8080
+rdr pass on bridge100 inet proto tcp from 192.168.2.0/24 to any port 443 -> 127.0.0.1 port 8443
+EOF
+$ sudo pfctl -ef /etc/pf.conf
+```
+
+4. 验证解析与接口，然后让车机关闭移动数据、连上该热点，打开「智能手册」或「芒果 TV」：
+
+```sh
+$ dig dzsms.gwm.com.cn ottupdate.api.mgtv.com @127.0.0.1 -p 5353 +short
+192.168.2.1
+192.168.2.1
+```
+
+要点：
+
+- `172.20.10.4/28` 是 iPhone USB 给 Mac 分配的地址，与 macOS Wi-Fi 共享热点的 `192.168.2.1` 是两个不同网段；车机连的是共享热点时必须填 `192.168.2.1`，且电脑的热点上要关掉 IPv6。
+- 若电脑本身没有第二块上网网卡（既无有线也无 USB 蜂窝），macOS 同一块 Wi-Fi 网卡不能同时连外网和开热点，需先解决电脑的上游联网。
+- Windows 的「移动热点」与 Linux 的 `hostapd` 模式原理相同（DHCP 下发 DNS 指向热点网关 + 将 `53/80/443` 引到容器）；Linux 主机可直接用 `--network host` 共享热点网关网络栈，无需 `pf`。
+
+### Step6：如何判断有没有劫持
+
+管理页顶部的「劫持命中监控」每 3 秒自动刷新，把三层证据合并展示，状态依次为 **等待车机命中 → 已捕获 DNS 查询 → 已捕获接口请求 → 已下发 APK**：
+
+| 层级 | 判定含义 | 日志文件 |
+|---|---|---|
+| DNS | 车机确实向本机查询了劫持域名 | `/var/log/dnsmasq.log`（`query[A]` 行） |
+| Nginx | 车机 HTTP/HTTPS 请求命中了长城或芒果 server 块，含 `$host` 与状态码 | `/var/log/car-web/hijack.log` |
+| APK | Django 响应了更新接口，并记录锁定的 APK 名称与 MD5 | `/var/log/car-web/hits.jsonl` |
+
+命令行核对或取 JSON：
+
+```sh
+$ curl -s http://$ENTRY_IP/gwm/h6/hits
+$ docker exec car_apk_manager sh -c 'tail -n 20 /var/log/dnsmasq.log; tail -n 20 /var/log/car-web/hijack.log; tail -n 20 /var/log/car-web/hits.jsonl'
+```
+
+只要 DNS 计数增长而接口计数不增长，说明 DNS 已劫持但车机的 HTTPS 请求未到达本机（检查端口映射、`pf` 规则或车机移动数据是否关闭）；接口计数增长而「已下发 APK」不增长，说明请求已命中但没有锁定 APK。使用 Docker 端口映射时 `pf` 与 vpnkit 会做一次地址转换，日志中的来源 IP 可能显示为 Docker 网关 `172.17.0.1`，不影响是否命中的判定；Linux 下用 `--network host` 可直接看到车机真实 IP。
 
 ## How to Build
 

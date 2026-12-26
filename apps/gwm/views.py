@@ -9,6 +9,7 @@ from django.core.paginator import EmptyPage, PageNotAnInteger, Paginator
 from .models import Apk
 from .handler import insert_or_update_apk, collect_apk_files
 from .mango import classify_mango_request, mango_response_body
+from . import hitlog
 import logging
 import json
 import os
@@ -117,6 +118,11 @@ def find_apks(request):
     return JsonResponse(status=200, data=json_data)
 
 
+def _client_ip(request):
+    forwarded = request.META.get('HTTP_X_FORWARDED_FOR', '')
+    return forwarded.split(',')[0].strip() or request.META.get('REMOTE_ADDR', '')
+
+
 def h6_apk_update(request):
     locked_apk = Apk.objects.filter(locked=True, status="public").first()
     if not locked_apk:
@@ -131,6 +137,10 @@ def h6_apk_update(request):
             {'apk': locked_apk}
         )
         json_data = json.loads(h6_callback)
+    hitlog.record_hit(
+        'smart_manual', request.path, _client_ip(request),
+        apk=locked_apk, result='hit' if locked_apk else 'noop'
+    )
     return JsonResponse(status=200, data=json_data)
 
 
@@ -145,4 +155,14 @@ def mango_apk_update(request, endpoint=None):
         )
     locked_apk = Apk.objects.filter(locked=True, status="public").first()
     json_data = mango_response_body(kind, locked_apk)
+    hitlog.record_hit(
+        'mango_' + kind, request.path, _client_ip(request),
+        apk=locked_apk if kind == 'app_update' else None,
+        result='hit' if locked_apk else 'noop'
+    )
     return JsonResponse(status=200, data=json_data, json_dumps_params={'ensure_ascii': False})
+
+
+def hits_status(request):
+    """Expose DNS / Nginx / API hijack evidence for the management page."""
+    return JsonResponse(status=200, data=hitlog.collect_status())
