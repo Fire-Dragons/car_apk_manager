@@ -73,3 +73,8 @@ curl -k -s --noproxy '*' --max-time 8 \
     -H 'Content-Type: application/json' -d '{}' \
     "https://ottupdate.api.mgtv.com/mgtv/appUpdate" | head -c 300
 echo
+echo -n "连通性探测 generate_204 -> "
+curl -s -o /dev/null --noproxy '*' --max-time 5 \
+    --resolve "connectivitycheck.platform.hicloud.com:80:${ENTRY_IP}" \
+    -w '%{http_code}\n' \
+    "http://connectivitycheck.platform.hicloud.com/generate_204"

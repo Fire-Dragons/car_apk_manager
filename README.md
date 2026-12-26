@@ -295,6 +295,7 @@ $ docker rm -f car_apk_manager
 
 先执行 `./scripts/diag.sh` 查看四层证据，按「DNS 查询来源统计」判断：
 
+* 只有 `connectivitycheck.*`、`connect.rom.miui.com`、`captive.apple.com` 等连通性探测域名的查询，没有 `gwm.com.cn` / `mgtv.com` 查询，且车机 Wi-Fi 标注「无网络」：说明车机确实在用热点 DNS，但探测公网失败导致系统拒绝把该 Wi-Fi 当作可用网络。本容器已将这些探测域名解析到 `ENTRY_IP` 并由 Nginx 直接返回 `204`，重连热点即可让车机通过校验；若仍显示「无网络」，需排查热点上游联网或关闭车机移动数据。
 * 完全没有来自车机 IP（热点网段）的 DNS 查询：车机根本没有把域名解析发到热点网关 `ENTRY_IP`。常见原因是车机内置 4G 车联网仍在联网并优先使用蜂窝数据，或 Android 判定该热点「无法访问互联网」后回退蜂窝；也可能是车机系统写死了公共 DNS。可先关闭车机移动数据 / 拔出车机 SIM 后重新连热点，或查看车机 Wi-Fi 详情页是否标注「无法访问互联网」。
 * 有车机 IP 的 DNS 查询，但 `hijack.log` 无记录：说明解析命中了但 HTTPS 请求没到本机，通常是芒果 TV 使用 HttpDns / 硬编码 IP 绕过系统 DNS，或车机不信任自签证书导致 TLS 握手中止。此时纯 DNS 劫持无法覆盖，需要改为 TCP 443 透明重定向并让车机信任 `/etc/nginx/ssl/server.crt`，或在车机侧用 VpnService TUN 接管流量（例如「热投」APK 的方案）。
 * 用另一台设备连同一热点，浏览器打开 `http://<ENTRY_IP>/gwm/h6` 可以打开但 `dnsmasq.log` 里没有该设备记录：说明 macOS 网关侧拦截了 53 端口，需检查是否有其他进程占用 53，或按 Step5 的 `pf` 备选规则把 53 重定向到容器。
