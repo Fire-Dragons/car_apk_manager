@@ -41,6 +41,7 @@ echo "提示：Docker Desktop 端口转发会隐藏真实来源 IP，日志中�
 docker exec "$CONTAINER" sh -c 'grep -E "query\[.*\].*(gwm\.com\.cn|mgtv\.com|nunaios\.com)" \
     /var/log/dnsmasq.log 2>/dev/null | tail -10' || true
 echo "如需查看车机真实 IP，在宿主机抓热点网卡：sudo tcpdump -i bridge100 -nn -c 20 'port 53 or port 80 or port 443'"
+echo "交叉验证热点入站：同热点另一设备浏览器打开 http://ottupdate.api.mgtv.com/mgtv/appUpdate，再重跑本脚本看三层是否新增"
 
 echo
 echo "===== 5. Nginx 劫持日志 / API 命中 ====="
