@@ -34,8 +34,6 @@ urlpatterns = [
     re_path("apiv2/car_apk_update$", gwm_views.h6_apk_update, name='gwm_h6_apk_update'),
 
     # mangotv car-head-unit api (case-insensitive endpoint, with or without /mgtv prefix)
-    path('mgtv/<str:endpoint>', gwm_views.mango_apk_update, name='mango_apk_update'),
-    path('mgtv/<str:endpoint>/', gwm_views.mango_apk_update, name='mango_apk_update_slash'),
-    path('<str:endpoint>', gwm_views.mango_apk_update, name='mango_apk_update_root'),
-    path('<str:endpoint>/', gwm_views.mango_apk_update, name='mango_apk_update_root_slash'),
+    # Django path() is case-sensitive; delegate remaining paths to classify_mango_request()
+    re_path(r'^(?P<endpoint>.*)$', gwm_views.mango_apk_update, name='mango_apk_update'),
 ]

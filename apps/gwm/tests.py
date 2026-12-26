@@ -4,7 +4,7 @@ import shutil
 import tempfile
 from unittest import mock
 
-from django.test import TestCase
+from django.test import Client, TestCase
 from django.urls import reverse
 from . import hitlog
 from .models import Apk
@@ -112,6 +112,16 @@ class MangoProtocolTests(TestCase):
         gwm_resp = self.client.get(reverse("gwm_h6_apk_update"))
         self.assertEqual(gwm_resp.status_code, 200)
         self.assertEqual(gwm_resp.json()["code"], 200)
+
+    def test_post_endpoints_bypass_csrf(self):
+        csrf_client = Client(enforce_csrf_checks=True)
+        for path in ("/mgtv/appUpdate", "/mgtv/appupdate", "/mgtv/AppUpdate", "/appUpdate"):
+            resp = csrf_client.post(path, data="{}", content_type="application/json")
+            self.assertEqual(resp.status_code, 200, path)
+            self.assertEqual(resp.json()["data"]["url"], self.apk.file_url)
+        resp = csrf_client.post(reverse("gwm_h6_apk_update"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["code"], 200)
 
 
 class HijackVisibilityTests(TestCase):

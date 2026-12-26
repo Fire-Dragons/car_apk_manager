@@ -5,6 +5,7 @@ from django.template import loader
 from django.conf import settings
 from django.db.models import Case, When, BooleanField
 from django.contrib.auth.decorators import login_required, user_passes_test
+from django.views.decorators.csrf import csrf_exempt
 from django.core.paginator import EmptyPage, PageNotAnInteger, Paginator
 from .models import Apk
 from .handler import insert_or_update_apk, collect_apk_files
@@ -123,6 +124,7 @@ def _client_ip(request):
     return forwarded.split(',')[0].strip() or request.META.get('REMOTE_ADDR', '')
 
 
+@csrf_exempt
 def h6_apk_update(request):
     locked_apk = Apk.objects.filter(locked=True, status="public").first()
     if not locked_apk:
@@ -144,6 +146,7 @@ def h6_apk_update(request):
     return JsonResponse(status=200, data=json_data)
 
 
+@csrf_exempt
 def mango_apk_update(request, endpoint=None):
     """Serve the MangoTV car-head-unit update endpoints from the locked APK."""
     kind = classify_mango_request(request.path)
