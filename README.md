@@ -160,30 +160,20 @@ $ curl -k --resolve ottupdate.api.mgtv.com:443:$ENTRY_IP \
 
 **可以劫持，且不需要在车机上改任何 WiFi 设置。** macOS「互联网共享」开启时，内建 DHCP 服务（`bootpd`）会把 `dhcp_domain_name_server` 与 `dhcp_router` 都下发为热点网关 `192.168.2.1`，车机连上热点后 DNS 查询自动发往该地址。只要电脑在该地址应答劫持域名，并在同一地址提供更新接口即可。
 
-需要绕开两个系统限制：
+**可以只靠一个 Docker 容器完成，不需要宿主机 Nginx，也不需要 `pf`。** 关键在启动顺序：先让容器占住宿主机的 `80/443/53`，再打开 macOS「互联网共享」。
 
-| 限制 | 原因 | 处理方式 |
-|---|---|---|
-| `mDNSResponder` 占用 `udp/53` | 开启互联网共享后系统解析器绑定所有接口的 53 端口 | 容器 DNS 映射到宿主高端口 `5353`，用 `pf` 把 `bridge100` 上的 `udp/53` 重定向过去 |
-| Docker Desktop 特权端口转发 | `80/443/53` 属于特权端口，macOS 上默认只暴露给 `localhost` | 容器 Web 映射到宿主高端口 `8080/8443`，用 `pf` 重定向 `bridge100` 上的 `tcp/80,443` |
+实测依据：Docker Desktop 的转发进程 `com.docke` 在 `-p 80:80 -p 443:443 -p 53:53/udp` 下监听的是 `*:80`、`*:443`、`*:53`（所有接口通配，不限于 `127.0.0.1`），且该端口映射不需要开启 Docker Desktop 的「Allow privileged port forwarding to external machines」。先占住 `udp/53` 后，再开启互联网共享时 `mDNSResponder` 无法绑定 `*:53` 而退让，下游 DNS 转交容器内的 dnsmasq；而 Mac 自身 DNS 解析走上游网卡（如 `192.168.31.1`），不依赖 `*:53` 监听，不受影响。若反过来先开共享再启容器，则 `mDNSResponder` 先占 `*:53`，容器 `-p 53:53/udp` 会报端口被占用。
 
-操作步骤（macOS，需管理员权限执行 `pfctl`）：
+操作步骤（macOS，全程不需要 `sudo` 或 `pfctl`）：
 
-1. 打开「系统设置 → 通用 → 共享 → 互联网共享」，「共享以下来源的连接」选电脑实际的上网接口（有线网口或 USB 蜂窝），「用以下端口共享给电脑」选 Wi-Fi，设置热点名称后开启。确认网关地址：
-
-```sh
-$ ifconfig bridge100 | grep 'inet '
-    inet 192.168.2.1 netmask 0xffffff00 broadcast 192.168.2.255
-```
-
-2. 用热点网关作为 `ENTRY_IP`，容器以高端口映射启动（此时不需要开启 Docker Desktop 的「Allow privileged port forwarding to external machines」）：
+1. 先用热点网关 `192.168.2.1` 作为 `ENTRY_IP` 启动容器，映射 `80/443/53` 到宿主机通配地址（此时热点尚未开启，`192.168.2.1` 尚不存在也不影响启动）：
 
 ```sh
 $ export ENTRY_IP="192.168.2.1"
 $ docker rm -f car_apk_manager
 $ docker run -d -it --name car_apk_manager \
     --log-opt "max-size=100m" \
-    -p 127.0.0.1:8080:80 -p 127.0.0.1:8443:443 -p 127.0.0.1:5353:53/udp \
+    -p 80:80 -p 443:443 -p 53:53/udp \
     -e ENTRY_IP=$ENTRY_IP \
     -e DJANGO_ENV=product \
     -v /path/to/apk:/opt/apk \
@@ -191,31 +181,48 @@ $ docker run -d -it --name car_apk_manager \
     car_apk_manager:local
 ```
 
-3. 追加 `pf` 重定向规则并加载（先备份 `/etc/pf.conf`；如网关不是 `192.168.2.1`，同步替换网段与接口名）：
+2. **之后**再打开「系统设置 → 通用 → 共享 → 互联网共享」，「共享以下来源的连接」选电脑实际的上网接口（有线网口或 USB 蜂窝），「用以下端口共享给电脑」选 Wi-Fi，设置热点名称后开启。确认网关为 `192.168.2.1`：
 
 ```sh
+$ ifconfig bridge100 | grep 'inet '
+    inet 192.168.2.1 netmask 0xffffff00 broadcast 192.168.2.255
+```
+
+3. 验证监听范围、DNS 解析与接口，然后让车机关闭移动数据、连上该热点，打开「智能手册」或「芒果 TV」：
+
+```sh
+$ lsof -nP -iUDP:53 | grep com.docke          # 应显示 UDP *:53
+$ dig dzsms.gwm.com.cn @192.168.2.1 +short   # 应返回 192.168.2.1
+$ curl -k --noproxy '*' --resolve dzsms.gwm.com.cn:443:192.168.2.1 \
+    https://dzsms.gwm.com.cn/apiv2/car_apk_update
+```
+
+**备选（若开启共享后 `mDNSResponder` 仍抢占 `53`，或共享开关误先于容器执行）**：只把容器 DNS 映射到回环高端口 `15353`（**不要填 `5353`**，该端口为 mDNS 组播端口，常被占用），并追加一条 `pf` 规则；`80/443` 仍用通配映射，不需要 `pf`：
+
+```sh
+$ docker rm -f car_apk_manager
+$ docker run -d -it --name car_apk_manager \
+    --log-opt "max-size=100m" \
+    -p 80:80 -p 443:443 -p 127.0.0.1:15353:53/udp \
+    -e ENTRY_IP="192.168.2.1" -e DJANGO_ENV=product \
+    -v /path/to/apk:/opt/apk \
+    --restart always \
+    car_apk_manager:local
+
 $ sudo cp /etc/pf.conf /etc/pf.conf.bak
 $ sudo tee -a /etc/pf.conf <<'EOF'
-rdr pass on bridge100 inet proto udp from 192.168.2.0/24 to any port 53 -> 127.0.0.1 port 5353
-rdr pass on bridge100 inet proto tcp from 192.168.2.0/24 to any port 80 -> 127.0.0.1 port 8080
-rdr pass on bridge100 inet proto tcp from 192.168.2.0/24 to any port 443 -> 127.0.0.1 port 8443
+rdr pass on bridge100 inet proto udp from 192.168.2.0/24 to any port 53 -> 127.0.0.1 port 15353
 EOF
 $ sudo pfctl -ef /etc/pf.conf
 ```
 
-4. 验证解析与接口，然后让车机关闭移动数据、连上该热点，打开「智能手册」或「芒果 TV」：
-
-```sh
-$ dig dzsms.gwm.com.cn ottupdate.api.mgtv.com @127.0.0.1 -p 5353 +short
-192.168.2.1
-192.168.2.1
-```
-
 要点：
 
+- `-p 80:80 -p 443:443 -p 53:53/udp` 不带 IP 前缀时，Docker Desktop 转发进程绑定 `*:80/443/53`，因此车机访问热点网关 `192.168.2.1` 的这三个端口均可直达容器；而 `-p 192.168.2.1:80:80` 这种写法在热点网关尚未创建时会直接失败，必须先开共享再启容器，反而会撞上 `53` 冲突。
+- 上述 `*:80/443/53` 通配监听、容器内外 DNS 与接口可达、宿主机自身 DNS 不受影响均已实测；「先占 `53` 再开互联网共享」这一步涉及 macOS 系统服务的启动顺序，需在实机按顺序执行确认，若所用 macOS 版本仍让 `mDNSResponder` 抢占 `53`，直接采用备选方案即可。
 - `172.20.10.4/28` 是 iPhone USB 给 Mac 分配的地址，与 macOS Wi-Fi 共享热点的 `192.168.2.1` 是两个不同网段；车机连的是共享热点时必须填 `192.168.2.1`，且电脑的热点上要关掉 IPv6。
 - 若电脑本身没有第二块上网网卡（既无有线也无 USB 蜂窝），macOS 同一块 Wi-Fi 网卡不能同时连外网和开热点，需先解决电脑的上游联网。
-- Windows 的「移动热点」与 Linux 的 `hostapd` 模式原理相同（DHCP 下发 DNS 指向热点网关 + 将 `53/80/443` 引到容器）；Linux 主机可直接用 `--network host` 共享热点网关网络栈，无需 `pf`。
+- Windows 的「移动热点」与 Linux 的 `hostapd` 模式原理相同（DHCP 下发 DNS 指向热点网关）；Linux 主机可直接用 `--network host` 共享热点网关网络栈，无需 `pf`；Windows 的 Docker 端口映射默认监听所有网卡，也无需 `pf`，只需防火墙放行 `tcp/80,443` 与 `udp/53`。
 
 ### Step6：如何判断有没有劫持
 
