@@ -46,6 +46,7 @@ $ docker run -d -it --name car_apk_manager \
     --network host \
     -e ENTRY_IP=$ENTRY_IP \
     -e DJANGO_ENV=product \
+    -v /etc/localtime:/etc/localtime:ro \
     -v /path/to/apk:/opt/apk \
     --restart always \
     car_apk_manager:local
@@ -65,10 +66,13 @@ $ docker run -d -it --name car_apk_manager \
     -p $ENTRY_IP:80:80 -p $ENTRY_IP:443:443 -p $ENTRY_IP:53:53/udp \
     -e ENTRY_IP=$ENTRY_IP \
     -e DJANGO_ENV=product \
+    -e TZ=Asia/Shanghai \
     -v /path/to/apk:/opt/apk \
     --restart always \
     car_apk_manager:local
 ```
+
+> 时区：镜像内置 `tzdata`，默认 `Asia/Shanghai`（`-e TZ` 可改为宿主机所在时区）；Linux / macOS 也可把 `-e TZ=...` 换成 `-v /etc/localtime:/etc/localtime:ro` 直接跟随宿主机时区。三处日志（dnsmasq / Nginx / Django）与监控面板均统一为本地时间 `YYYY-MM-DD HH:MM:SS`。
 
 > 仅在本机调试时，Docker Desktop 可用 `-p 80:80 -p 443:443 -p 53:53/udp`，此时只有 `127.0.0.1` 可达，车机无法连接。
 
@@ -176,6 +180,7 @@ $ docker run -d -it --name car_apk_manager \
     -p 80:80 -p 443:443 -p 53:53/udp \
     -e ENTRY_IP=$ENTRY_IP \
     -e DJANGO_ENV=product \
+    -v /etc/localtime:/etc/localtime:ro \
     -v /path/to/apk:/opt/apk \
     --restart always \
     car_apk_manager:local
@@ -205,6 +210,7 @@ $ docker run -d -it --name car_apk_manager \
     --log-opt "max-size=100m" \
     -p 80:80 -p 443:443 -p 127.0.0.1:15353:53/udp \
     -e ENTRY_IP="192.168.2.1" -e DJANGO_ENV=product \
+    -v /etc/localtime:/etc/localtime:ro \
     -v /path/to/apk:/opt/apk \
     --restart always \
     car_apk_manager:local
@@ -292,6 +298,12 @@ $ docker rm -f car_apk_manager
 * 完全没有来自车机 IP（热点网段）的 DNS 查询：车机根本没有把域名解析发到热点网关 `ENTRY_IP`。常见原因是车机内置 4G 车联网仍在联网并优先使用蜂窝数据，或 Android 判定该热点「无法访问互联网」后回退蜂窝；也可能是车机系统写死了公共 DNS。可先关闭车机移动数据 / 拔出车机 SIM 后重新连热点，或查看车机 Wi-Fi 详情页是否标注「无法访问互联网」。
 * 有车机 IP 的 DNS 查询，但 `hijack.log` 无记录：说明解析命中了但 HTTPS 请求没到本机，通常是芒果 TV 使用 HttpDns / 硬编码 IP 绕过系统 DNS，或车机不信任自签证书导致 TLS 握手中止。此时纯 DNS 劫持无法覆盖，需要改为 TCP 443 透明重定向并让车机信任 `/etc/nginx/ssl/server.crt`，或在车机侧用 VpnService TUN 接管流量（例如「热投」APK 的方案）。
 * 用另一台设备连同一热点，浏览器打开 `http://<ENTRY_IP>/gwm/h6` 可以打开但 `dnsmasq.log` 里没有该设备记录：说明 macOS 网关侧拦截了 53 端口，需检查是否有其他进程占用 53，或按 Step5 的 `pf` 备选规则把 53 重定向到容器。
+
+4. 日志里来源 IP 为什么是 `192.168.65.1`，且时间比宿主机慢 8 小时？
+
+`192.168.65.1` 是 Docker Desktop Linux 虚拟机的网关地址。通过 `-p` 发布端口时，宿主机连接先经 Docker 的用户态代理转发，真实源 IP 会被改写为该网关，容器内的 dnsmasq / Nginx / Django 都看不到车机真实 IP。判断命中请以「DNS 查询 → Nginx 请求 → 更新响应」的时间线为准，监控面板已按时间先后排列；需要真实源 IP 时在宿主机抓包，例如 `sudo tcpdump -i bridge100 -nn -c 20 'port 53 or port 80 or port 443'`。
+
+时间差 8 小时是因为 Alpine 容器默认 UTC。镜像已内置 `tzdata` 并默认设为 `Asia/Shanghai`，按 Step1 命令挂载 `/etc/localtime`（或设置 `-e TZ`）后，三处日志时间即与宿主机一致，监控面板也已统一显示本地时间并按时序合并。
 
 注意：重建镜像会重置容器内 SQLite 数据库，需重新执行「Find local app」并锁定要推送的 APK。
 

@@ -13,9 +13,12 @@ WORKDIR ${PROJECT_ROOT}
 
 RUN sed -i 's#https\?://dl-cdn.alpinelinux.org/alpine#https://mirrors.tuna.tsinghua.edu.cn/alpine#g' /etc/apk/repositories
 
+# 默认使用中国时区；运行时挂载宿主机 /etc/localtime 可完全跟随宿主机时区
 RUN apk update && \
         apk add --no-cache --no-progress dnsmasq supervisor \
-            nginx openssl gettext py3-pip && \
+            nginx openssl gettext py3-pip tzdata && \
+        ln -snf /usr/share/zoneinfo/Asia/Shanghai /etc/localtime && \
+        echo "Asia/Shanghai" > /etc/timezone && \
         python3 -m venv .py3 && \
         . .py3/bin/activate && \
         env -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY \

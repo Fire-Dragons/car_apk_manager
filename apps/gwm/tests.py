@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
+import json
 import os
 import shutil
 import tempfile
+from datetime import datetime, timezone
 from unittest import mock
 
 from django.test import Client, TestCase
@@ -193,3 +195,57 @@ class HijackVisibilityTests(TestCase):
         self.assertEqual(data["state"], "pushed")
         self.assertEqual(data["api_hits"][0]["remote_addr"], "192.168.2.9")
         self.assertEqual(data["api_hits"][0]["channel"], "mango_app_update")
+
+    def test_collect_status_timeline_across_three_formats(self):
+        tz = hitlog.local_tzinfo()
+        base = datetime(2026, 12, 26, 15, 0, 0, tzinfo=tz)
+        t_dns = base.strftime("%b %d %H:%M:%S")
+        t_nginx = base.replace(second=2).isoformat()
+        t_api = base.replace(second=3).strftime(hitlog.LOG_TIME_FORMAT)
+        with open(self.dns_log, "w", encoding="utf-8") as f:
+            f.write(f"{t_dns} dnsmasq[10]: query[A] ottupdate.api.mgtv.com from 192.168.65.1\n")
+        with open(self.nginx_log, "w", encoding="utf-8") as f:
+            f.write(f"{t_nginx}|192.168.65.1|ottupdate.api.mgtv.com|"
+                    "POST /mgtv/appUpdate HTTP/1.1|200|200|MangoTV\n")
+        with open(self.hit_log, "w", encoding="utf-8") as f:
+            f.write(json.dumps({
+                "time": t_api, "channel": "mango_app_update", "path": "/mgtv/appUpdate",
+                "remote_addr": "192.168.65.1", "apk": "mgtv_auto.apk", "result": "hit",
+            }, ensure_ascii=False) + "\n")
+        timeline = hitlog.collect_status()["timeline"]
+        self.assertEqual([e["layer"] for e in timeline], ["DNS", "Nginx", "APK"])
+        self.assertEqual(timeline[0]["time"], base.strftime(hitlog.LOG_TIME_FORMAT))
+        self.assertEqual(timeline[-1]["time"], t_api)
+
+
+class TimelineOrderTests(TestCase):
+    def test_parse_log_time_normalizes_all_formats(self):
+        tz = hitlog.local_tzinfo()
+        ref = datetime(2026, 12, 26, 15, 30, 0, tzinfo=tz)
+        now = ref.replace(tzinfo=None)
+        iso_utc = ref.astimezone(timezone.utc).isoformat()
+        e1, s1 = hitlog.parse_log_time(iso_utc, now=now)
+        e2, s2 = hitlog.parse_log_time("2026-12-26 15:30:01", now=now)
+        e3, s3 = hitlog.parse_log_time("Dec 26 15:30:02", now=now)
+        self.assertEqual((s1, s2, s3),
+                         ("2026-12-26 15:30:00", "2026-12-26 15:30:01", "2026-12-26 15:30:02"))
+        self.assertLess(e1, e2)
+        self.assertLess(e2, e3)
+
+    def test_parse_log_time_infers_previous_year(self):
+        _, display = hitlog.parse_log_time("Dec 26 15:30:02",
+                                           now=datetime(2026, 1, 2, 12, 0, 0))
+        self.assertEqual(display, "2025-12-26 15:30:02")
+
+    def test_build_timeline_sorts_by_epoch(self):
+        events = hitlog.build_timeline(
+            [{"time": "2026-12-26 15:00:02", "epoch": 2,
+              "domain": "ottupdate.api.mgtv.com", "remote_addr": "192.168.65.1"}],
+            [{"time": "2026-12-26 15:00:03", "epoch": 3,
+              "host": "ottupdate.api.mgtv.com", "request": "POST /mgtv/appUpdate",
+              "status": "200", "remote_addr": "192.168.65.1"}],
+            [{"time": "2026-12-26 15:00:01", "epoch": 1,
+              "channel": "mango_app_update", "path": "/mgtv/appUpdate",
+              "result": "hit", "apk": "demo.apk", "remote_addr": "192.168.65.1"}],
+        )
+        self.assertEqual([e["layer"] for e in events], ["APK", "DNS", "Nginx"])

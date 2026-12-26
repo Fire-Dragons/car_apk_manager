@@ -36,18 +36,25 @@ elif command -v ss >/dev/null 2>&1; then
 fi
 
 echo
-echo "===== 4. DNS 查询来源统计（关键：是否有车机网段） ====="
-docker exec "$CONTAINER" sh -c 'grep "query\[" /var/log/dnsmasq.log 2>/dev/null \
-    | awk "{print \$NF}" | sort | uniq -c | sort -rn | head -20' || true
-echo "命中域名的 DNS 查询："
+echo "===== 4. 命中域名的 DNS 查询（最新 10 条） ====="
+echo "提示：Docker Desktop 端口转发会隐藏真实来源 IP，日志中显示 192.168.65.1 属正常现象。"
 docker exec "$CONTAINER" sh -c 'grep -E "query\[.*\].*(gwm\.com\.cn|mgtv\.com|nunaios\.com)" \
     /var/log/dnsmasq.log 2>/dev/null | tail -10' || true
+echo "如需查看车机真实 IP，在宿主机抓热点网卡：sudo tcpdump -i bridge100 -nn -c 20 'port 53 or port 80 or port 443'"
 
 echo
 echo "===== 5. Nginx 劫持日志 / API 命中 ====="
 docker exec "$CONTAINER" sh -c 'tail -8 /var/log/car-web/hijack.log 2>/dev/null' || true
 echo "-- hits.jsonl --"
 docker exec "$CONTAINER" sh -c 'tail -8 /var/log/car-web/hits.jsonl 2>/dev/null' || true
+echo "-- 合并时间线（早 → 晚） --"
+if command -v python3 >/dev/null 2>&1; then
+    curl -s --noproxy '*' --max-time 5 "http://127.0.0.1/gwm/h6/hits" \
+        | python3 -c 'import json,sys
+d=json.load(sys.stdin)
+for e in d.get("timeline", []):
+    print(e["time"], e["layer"], e["remote_addr"], e["target"], e["detail"])' 2>/dev/null || true
+fi
 
 echo
 echo "===== 6. 服务端自测 ====="

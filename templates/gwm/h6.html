@@ -29,12 +29,13 @@
       <span id="hijack-state" class="badge text-bg-secondary">等待车机命中</span>
     </div>
     <div class="card-body">
-      <div class="row text-center small mb-3" id="hijack-counts">
+      <div class="row text-center small mb-2" id="hijack-counts">
         <div class="col">DNS 查询: <strong id="cnt-dns">0</strong></div>
         <div class="col">接口命中: <strong id="cnt-nginx">0</strong></div>
         <div class="col">更新响应: <strong id="cnt-api">0</strong></div>
         <div class="col">已下发 APK: <strong id="cnt-pushed">0</strong></div>
       </div>
+      <div class="small text-muted mb-2">按时间先后排列（早 → 晚）。Docker 端口转发会把来源 IP 显示为 192.168.65.1（Docker 网关），不代表车机真实 IP。</div>
       <div class="table-responsive">
         <table class="table table-sm mb-0">
           <thead>
@@ -281,23 +282,17 @@
       $('#cnt-api').text(counts.api || 0);
       $('#cnt-pushed').text(counts.pushed || 0);
 
-      const rows = [];
-      (resp.dns_hits || []).forEach(function(h) {
-        rows.push([h.time, 'DNS', h.remote_addr, h.domain, '解析到本机']);
-      });
-      (resp.nginx_hits || []).forEach(function(h) {
-        rows.push([h.time, 'Nginx', h.remote_addr, h.host + ' ' + h.request, 'HTTP ' + h.status]);
-      });
-      (resp.api_hits || []).forEach(function(h) {
-        rows.push([h.time, 'APK', h.remote_addr, h.channel + ' ' + h.path,
-          h.result === 'hit' ? '下发 ' + (h.apk || '') : '未锁定 APK']);
+      const rows = (resp.timeline || []).map(function(h) {
+        const source = h.remote_addr === '192.168.65.1'
+          ? '192.168.65.1 (Docker 转发)' : h.remote_addr;
+        return [h.time, h.layer, source, h.target, h.detail];
       });
       const tbody = $('#hijack-records');
       if (!rows.length) {
         tbody.html('<tr><td colspan="5" class="text-muted text-center">尚无命中记录，车机连接热点并打开「智能手册」或「芒果 TV」后自动刷新</td></tr>');
         return;
       }
-      tbody.html(rows.slice(0, 10).map(function(r) {
+      tbody.html(rows.slice(-10).map(function(r) {
         return '<tr><td>' + escapeHtml(r[0]) + '</td><td>' + escapeHtml(r[1]) +
           '</td><td>' + escapeHtml(r[2]) + '</td><td>' + escapeHtml(r[3]) +
           '</td><td>' + escapeHtml(r[4]) + '</td></tr>';
