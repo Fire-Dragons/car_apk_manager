@@ -151,9 +151,10 @@ def mango_apk_update(request, endpoint=None):
     """Serve the MangoTV car-head-unit update endpoints from the locked APK."""
     kind = classify_mango_request(request.path)
     if kind is None:
+        # 复刻热投对芒果家族非更新接口的兜底，避免车机把 404 显示为「未知异常」
         return JsonResponse(
-            status=404,
-            data={"errno": "404", "msg": "Not Found"},
+            status=200,
+            data=mango_response_body(None, None),
             json_dumps_params={'ensure_ascii': False}
         )
     locked_apk = Apk.objects.filter(locked=True, status="public").first()

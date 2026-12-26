@@ -40,6 +40,16 @@ MANGO_PATCH_UPDATE_TEMPLATE = (
     '"data":{"patch":{},"state":"1"}}'
 )
 
+# 热投 APK 对芒果家族其余接口的兜底响应（libgojni.so 内嵌模板）
+MANGO_EMPTY_TEMPLATE = (
+    '{"errno":"0","msg":"成功","serverTime":{{NOW}},"seqid":"{{RAND}}",'
+    '"data":{}}'
+)
+MANGO_PROGRAM_TEMPLATE = (
+    '{"errno":"0","msg":"成功","serverTime":{{NOW}},"seqid":"{{RAND}}",'
+    '"data":{"program":{},"plugins":[]}}'
+)
+
 DEFAULT_MANGO_MSG = "成功"
 DEFAULT_MANGO_DESC = "升级内容描述:1、修复已知问题;2、优化播放体验"
 DEFAULT_MANGO_VER = "7.4.903.582.3.CHANGCHENG_AUTO_APK.0.0_Release"
@@ -121,7 +131,11 @@ def render_mango_template(template, apk=None, now_ms=None):
 
 
 def mango_response_body(kind, apk, now_ms=None):
-    """Build the JSON body for a MangoTV update request kind."""
+    """Build the JSON body for a MangoTV request kind (None = hot-bridge fallback)."""
+    if kind is None:
+        return render_mango_template(MANGO_EMPTY_TEMPLATE, apk=None, now_ms=now_ms)
+    if kind == "program":
+        return render_mango_template(MANGO_PROGRAM_TEMPLATE, apk=None, now_ms=now_ms)
     if kind == "patch_update" or apk is None:
         return render_mango_template(MANGO_PATCH_UPDATE_TEMPLATE, apk=None, now_ms=now_ms)
     if kind == "plugin_update":

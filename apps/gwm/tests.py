@@ -21,6 +21,11 @@ from .mango import (
 
 class MangoProtocolTests(TestCase):
     def setUp(self):
+        tmp_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp_dir, True)
+        patcher = mock.patch.object(hitlog, "HIT_LOG", os.path.join(tmp_dir, "hits.jsonl"))
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.apk = Apk.objects.create(
             name="mgtv_auto.apk",
             version="7.3.501",
@@ -114,6 +119,20 @@ class MangoProtocolTests(TestCase):
         gwm_resp = self.client.get(reverse("gwm_h6_apk_update"))
         self.assertEqual(gwm_resp.status_code, 200)
         self.assertEqual(gwm_resp.json()["code"], 200)
+
+    def test_non_update_mango_path_returns_hotbridge_fallback(self):
+        fallback = mango_response_body(None, None, now_ms=1766667000000)
+        self.assertEqual(fallback["errno"], "0")
+        self.assertEqual(fallback["msg"], "成功")
+        self.assertEqual(fallback["serverTime"], 1766667000000)
+        self.assertEqual(fallback["data"], {})
+
+        program = mango_response_body("program", None, now_ms=1766667000000)
+        self.assertEqual(program["data"], {"program": {}, "plugins": []})
+
+        resp = self.client.get("/v1/inott/start/getConfig")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["data"], {})
 
     def test_post_endpoints_bypass_csrf(self):
         csrf_client = Client(enforce_csrf_checks=True)

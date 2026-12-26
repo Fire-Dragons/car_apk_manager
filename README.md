@@ -158,7 +158,7 @@ $ curl -k --resolve ottupdate.api.mgtv.com:443:$ENTRY_IP \
 - `/mgtv/pluginUpdate`：返回 `code:0` 与 `data{state,version,url,md5,sizeKb}`。
 - `/mgtv/patchUpdate`：返回 `data{patch:{},state:"1"}` 空补丁，避免芒果升级流程中断；无锁定 APK 时所有升级接口均返回该空响应。
 
-车机侧：锁定芒果 TV 车机版官方 APK 后，关闭车机移动数据、连接指向本服务的热点，打开车机「芒果 TV」触发升级弹窗即可。DNS 常驻劫持 `ottupdate.api.mgtv.com`、`*.mgtv.com`、`*.nunaios.com`，升级期间其他芒果请求由本机返回 404，装完 APK 后关闭热点或改回 DNS 即恢复正常访问。
+车机侧：锁定芒果 TV 车机版官方 APK 后，关闭车机移动数据、连接指向本服务的热点，打开车机「芒果 TV」触发升级弹窗即可。DNS 常驻劫持 `ottupdate.api.mgtv.com`、`*.mgtv.com`、`*.nunaios.com`，仅上述三个升级接口由本机应答；其余芒果请求（如 `inott*.api.mgtv.com/v1/inott/start/getConfig`、`crash.data.v2.mgtv.com/dispatcher.do`）按热投行为透传至真实上游，上游不可达时返回热投同款空成功响应 `{"errno":"0","msg":"成功","serverTime":0,"seqid":"0","data":{}}`，避免芒果 TV 启动报「未知异常」。这类业务透传不写入 `hijack.log`，命中监控只展示真正的升级命中。装完 APK 后关闭热点或改回 DNS 即恢复正常访问。
 
 ### Step5：无局域网 / 车机不能改 WiFi DNS：电脑开热点模式
 
